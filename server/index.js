@@ -26,6 +26,16 @@ const MIME_TYPES = {
   '.txt': 'text/plain; charset=utf-8',
 };
 
+const pad2 = (value) => String(value).padStart(2, '0');
+
+const localDateTime = (now) => ({
+  date: `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`,
+  time: `${pad2(now.getHours())}:${pad2(now.getMinutes())}`,
+});
+
+const startsAfter = (booking, current) =>
+  booking.date > current.date || (booking.date === current.date && booking.startTime > current.time);
+
 const send = (response, status, body) => {
   response.writeHead(status, {'content-type': 'application/json; charset=utf-8'});
   response.end(JSON.stringify(body));
@@ -193,20 +203,24 @@ createServer(async (request, response) => {
       if (parsed?.scope === 'following') scope = 'following';
     }
 
-    const existing = db.prepare('SELECT id, status, series_id AS seriesId, date FROM bookings WHERE id = ?').get(bookingId);
+    const existing = db.prepare('SELECT id, status, series_id AS seriesId, date, start_time AS startTime FROM bookings WHERE id = ?').get(bookingId);
     if (!existing) return send(response, 404, {error: 'Không tìm thấy lịch đặt'});
+
+    const current = localDateTime(new Date());
+    if (!startsAfter(existing, current)) {
+      return send(response, 409, {error: 'Không thể hủy lịch đã bắt đầu hoặc đã qua'});
+    }
 
     let cancelledIds = [];
     if (scope === 'following' && existing.seriesId) {
       cancelledIds = db
-        .prepare("SELECT id FROM bookings WHERE series_id = ? AND date >= ? AND status = 'booked' ORDER BY date ASC, id ASC")
+        .prepare("SELECT id, date, start_time AS startTime FROM bookings WHERE series_id = ? AND date >= ? AND status = 'booked' ORDER BY date ASC, id ASC")
         .all(existing.seriesId, existing.date)
+        .filter((booking) => startsAfter(booking, current))
         .map((row) => row.id);
       if (cancelledIds.length > 0) {
-        db.prepare("UPDATE bookings SET status = 'cancelled' WHERE series_id = ? AND date >= ? AND status = 'booked'").run(
-          existing.seriesId,
-          existing.date,
-        );
+        const placeholders = cancelledIds.map(() => '?').join(', ');
+        db.prepare(`UPDATE bookings SET status = 'cancelled' WHERE id IN (${placeholders})`).run(...cancelledIds);
       }
     } else {
       if (existing.status === 'booked') {
