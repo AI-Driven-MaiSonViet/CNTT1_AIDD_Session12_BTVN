@@ -38,7 +38,14 @@ export default function MyBookingsView() {
         body: JSON.stringify({scope}),
       });
       const result = await response.json();
-      if (!response.ok) throw new Error(result.error || 'Không thể hủy lịch');
+      if (!response.ok) {
+        if (response.status === 409 && result.code === 'BOOKING_ALREADY_CANCELLED') {
+          setBookings((prev) => prev.map((item) =>
+            item.id === confirmTarget.id ? {...item, status: 'cancelled'} : item,
+          ));
+        }
+        throw new Error(result.error || 'Không thể hủy lịch');
+      }
       const cancelledIds = new Set(
         Array.isArray(result.cancelledIds) ? result.cancelledIds : [confirmTarget.id],
       );
